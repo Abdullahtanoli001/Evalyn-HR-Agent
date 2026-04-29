@@ -25,3 +25,6 @@ logs/
 # VS Code / IDE
 .vscode/
 .idea/
+
+# User uploads (recordings, resumes - never commit binaries)
+uploads/
