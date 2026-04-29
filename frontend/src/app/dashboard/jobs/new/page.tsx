@@ -83,8 +83,8 @@ const jobBasicSchema = z.object({
     requiredSkills: z.string().min(2, "Required skills are required"),
     qualifications: z.string().min(10, "Qualifications are required"),
     experienceLevel: z.string().min(1, "Experience level is required"),
-    salaryMin: z.coerce.number().default(0),
-    salaryMax: z.coerce.number().default(0),
+    salaryMin: z.number().optional().default(0),
+    salaryMax: z.number().optional().default(0),
     salaryCurrency: z.string().min(1, "Currency is required"),
     salaryPeriod: z.string().min(1, "Period is required"),
     salaryRange: z.string().optional(),
@@ -104,7 +104,8 @@ const aiConfigSchema = z.object({
     experienceLevel: z.string().min(1, "Experience level is required"),
 });
 
-type Step1Data = z.infer<typeof jobBasicSchema>;
+type Step1Input = z.input<typeof jobBasicSchema>;
+type Step1Data = z.output<typeof jobBasicSchema>;
 type Step2Data = z.infer<typeof aiConfigSchema>;
 
 interface ConnectedAccount {
@@ -202,7 +203,7 @@ export default function CreateJobPage() {
     const company_name = connectedAccounts.find(a => a.id === selectedAccounts[0])?.name || connectedAccounts[0]?.name || "Your Company";
 
     // Forms
-    const form1 = useForm<Step1Data>({
+    const form1 = useForm<Step1Input, unknown, Step1Data>({
         resolver: zodResolver(jobBasicSchema),
         defaultValues: {
             title: "",
@@ -618,7 +619,17 @@ Apply now and shape the future with us! #Hiring #${title.replace(/\s/g, '')} #Te
                                             render={({ field }) => (
                                                 <FormItem>
                                                     <FormLabel>Min Salary</FormLabel>
-                                                    <FormControl><Input type="number" placeholder="0" {...field} /></FormControl>
+                                                    <FormControl>
+                                                        <Input
+                                                            type="number"
+                                                            placeholder="0"
+                                                            value={field.value ?? 0}
+                                                            onChange={(e) => field.onChange(e.target.valueAsNumber || 0)}
+                                                            onBlur={field.onBlur}
+                                                            name={field.name}
+                                                            ref={field.ref}
+                                                        />
+                                                    </FormControl>
                                                     <FormMessage />
                                                 </FormItem>
                                             )}
@@ -629,7 +640,17 @@ Apply now and shape the future with us! #Hiring #${title.replace(/\s/g, '')} #Te
                                             render={({ field }) => (
                                                 <FormItem>
                                                     <FormLabel>Max Salary</FormLabel>
-                                                    <FormControl><Input type="number" placeholder="0" {...field} /></FormControl>
+                                                    <FormControl>
+                                                        <Input
+                                                            type="number"
+                                                            placeholder="0"
+                                                            value={field.value ?? 0}
+                                                            onChange={(e) => field.onChange(e.target.valueAsNumber || 0)}
+                                                            onBlur={field.onBlur}
+                                                            name={field.name}
+                                                            ref={field.ref}
+                                                        />
+                                                    </FormControl>
                                                     <FormMessage />
                                                 </FormItem>
                                             )}
