@@ -33,11 +33,7 @@ All endpoints are prefixed with: `/api/v1/admin/integrations/indeed`
 
 Already configured in your `.env`:
 
-```env
-INDEED_CLIENT_ID=dbf9aa66788d08bf22993a4479ce4215f31ef73a8579ad5eac9cbee6c31dd95e
-INDEED_CLIENT_SECRET=gn6VUBG6MxQ5ypzdUZ4CzvB3KM7L3tS1PQSaX8c0Ie6blnaem6lAm9wc4ToKO2wW
-INDEED_REDIRECT_URL=http://localhost:3000/callback
-```
+
 
 ⚠️ **Important**: Verify `INDEED_REDIRECT_URL` matches your Indeed Developer Portal settings!
 
