@@ -29,4 +29,10 @@ dependencies = [
     "requests",
     "alembic>=1.18.4",
     "psycopg2-binary",
+    # LiveKit
+    "livekit-api>=0.7.0",
+    "livekit-agents==0.8.15",
+    "livekit-plugins-deepgram==0.6.5",
+    "livekit-plugins-openai==0.8.4",
+    "livekit-plugins-silero==0.6.4",
 ]

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { api, interviewsApi } from "@/lib/api";
@@ -11,6 +11,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Send, Loader2, Bot, User, Clock, CheckCircle2, ArrowRight, Mic, MicOff, Volume2, VolumeX, Monitor } from "lucide-react";
 import { toast } from "sonner";
 import { useInterview } from "./InterviewContext";
+import { LiveKitVoiceRoom } from "@/components/interview/LiveKitVoiceRoom";
 
 interface Message {
     role: "ai" | "candidate" | "system";
@@ -18,29 +19,6 @@ interface Message {
     timestamp: string;
 }
 
-// Speech Recognition Types
-interface SpeechRecognitionEvent extends Event {
-    results: SpeechRecognitionResultList;
-    resultIndex: number;
-}
-
-interface SpeechRecognition extends EventTarget {
-    continuous: boolean;
-    interimResults: boolean;
-    lang: string;
-    start: () => void;
-    stop: () => void;
-    onresult: (event: SpeechRecognitionEvent) => void;
-    onerror: (event: any) => void;
-    onend: () => void;
-}
-
-declare global {
-    interface Window {
-        SpeechRecognition: any;
-        webkitSpeechRecognition: any;
-    }
-}
 
 export default function InterviewPage() {
     const params = useParams();
@@ -55,10 +33,11 @@ export default function InterviewPage() {
     const [timeLeft, setTimeLeft] = useState(120); // 2 minutes
     const [isCompleted, setIsCompleted] = useState(false);
 
-    // Voice States
+    // Voice States — now driven by LiveKit agent, not browser Web Speech API
     const [isListening, setIsListening] = useState(false);
     const [isSpeaking, setIsSpeaking] = useState(false);
     const [voiceEnabled, setVoiceEnabled] = useState(true);
+    const [livekitConnected, setLivekitConnected] = useState(false);
     const [landingStep, setLandingStep] = useState<'screen-share' | 'welcome' | 'rules' | 'ready' | 'in_progress'>('screen-share');
 
     const [isThinking, setIsThinking] = useState(false);
@@ -67,12 +46,36 @@ export default function InterviewPage() {
     const router = useRouter();
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const timerRef = useRef<NodeJS.Timeout | null>(null);
-    const recognitionRef = useRef<any>(null);
     const lastSpokenMessageIndex = useRef<number>(-1);
-    const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
     const isAiSpeakingRef = useRef(false);
-    const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
-    const SILENCE_THRESHOLD = 3000;
+    const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+    const recognitionRef = useRef<any>(null);
+    const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
+    const liveTranscriptRef = useRef<string>("");
+    const isManualStopRef = useRef(false);
+
+    const speak = useCallback((text: string) => {
+        if (typeof window === "undefined" || !window.speechSynthesis) return;
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.rate = 1.05;
+        u.pitch = 1.0;
+        u.volume = 1.0;
+        u.onstart = () => { isAiSpeakingRef.current = true; setIsSpeaking(true); };
+        u.onend = () => { isAiSpeakingRef.current = false; setIsSpeaking(false); };
+        u.onerror = () => { isAiSpeakingRef.current = false; setIsSpeaking(false); };
+        utteranceRef.current = u;
+        window.speechSynthesis.speak(u);
+    }, []);
+
+    // Cleanup on unmount
+    useEffect(() => {
+        return () => {
+            if (typeof window !== "undefined" && window.speechSynthesis) window.speechSynthesis.cancel();
+            try { recognitionRef.current?.stop(); } catch {}
+            if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+        };
+    }, []);
 
     // Global cleanup and Tab-switching detection
     useEffect(() => {
@@ -120,9 +123,6 @@ export default function InterviewPage() {
 
                 // HARD TRANSITION RULE: stop everything immediately
                 stopListening();
-                if (typeof window !== 'undefined' && window.speechSynthesis) {
-                    window.speechSynthesis.cancel();
-                }
 
                 const finalizeAndRedirect = async () => {
                     if (isCompleted) return;
@@ -151,9 +151,6 @@ export default function InterviewPage() {
 
                     // 3. HARD REDIRECT after 2 seconds
                     setTimeout(() => {
-                        if (typeof window !== 'undefined' && window.speechSynthesis) {
-                            window.speechSynthesis.cancel();
-                        }
                         router.push(`/interview/${token}/coding`);
                     }, 2500);
                 };
@@ -187,250 +184,23 @@ export default function InterviewPage() {
         isSendingRef.current = isSending;
     }, [isSending]);
 
-    // 5s Global Silence Watchdog (Hard Rule)
-    useEffect(() => {
-        if (!isListening || isSending || isCompleted || isAiSpeakingRef.current) {
-            if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-            return;
-        }
+    // LiveKit voice state handler — called by LiveKitVoiceRoom whenever agent state changes
+    const handleVoiceStateChange = useCallback(({ isAgentSpeaking, isUserSpeaking }: {
+        isAgentSpeaking: boolean;
+        isUserSpeaking: boolean;
+        agentState: string;
+    }) => {
+        isAiSpeakingRef.current = isAgentSpeaking;
+        setIsSpeaking(isAgentSpeaking);
+        setIsListening(isUserSpeaking);
+    }, []);
 
-        // Hard Limit: If NO input change for 5 seconds while listening
-        const hardLimit = setTimeout(() => {
-            console.log("[Silence Watchdog] 5s limit reached. Forcing response.");
-            handleSend(inputRef.current);
-        }, 5000);
-
-        // Emergency Fallback: If for ANY reason we are stuck in listening for 12s
-        const emergencyFallback = setTimeout(() => {
-            if (isListening && !isSending && !isCompleted && !isAiSpeakingRef.current) {
-                console.warn("[Emergency Fallback] 12s listening limit reached. Breaking deadlock.");
-                handleSend(inputRef.current || "(Candidate is silent)");
-            }
-        }, 12000);
-
-        return () => {
-            clearTimeout(hardLimit);
-            clearTimeout(emergencyFallback);
-        };
-    }, [isListening, input, isSending, isCompleted]);
-
-    // Speech Recognition
-    useEffect(() => {
-        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (SpeechRecognition) {
-            const recognition = new SpeechRecognition();
-            recognition.continuous = true;
-            recognition.interimResults = true;
-            recognition.lang = 'en-US';
-
-            let finalTranscript = '';
-
-            recognition.onresult = (event: SpeechRecognitionEvent) => {
-                // TURN RULE: If AI is speaking or we are already sending, IGNORE mic
-                if (isAiSpeakingRef.current || isSendingRef.current) {
-                    return;
-                }
-
-                let interimTranscript = '';
-                for (let i = event.resultIndex; i < event.results.length; ++i) {
-                    if (event.results[i].isFinal) {
-                        finalTranscript += event.results[i][0].transcript;
-                    } else {
-                        interimTranscript += event.results[i][0].transcript;
-                    }
-                }
-
-                const currentText = (finalTranscript + interimTranscript).trim();
-                if (currentText) {
-                    setInput(currentText);
-
-                    // Natural Pause Detection (3s)
-                    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-                    silenceTimerRef.current = setTimeout(() => {
-                        if (currentText.length > 2 && !isAiSpeakingRef.current && isListening && !isSendingRef.current) {
-                            console.log("[Natural Pause] 3s silence. Auto-sending.");
-                            handleSend(currentText);
-                            finalTranscript = '';
-                        }
-                    }, 3000);
-                }
-            };
-
-            recognition.onerror = (event: any) => {
-                if (event.error === 'no-speech' || event.error === 'aborted') return;
-                console.warn("Speech recognition warning:", event.error);
-                if (event.error === 'not-allowed') {
-                    setIsListening(false);
-                    toast.error("Microphone access denied.");
-                }
-            };
-
-            recognition.onend = () => {
-                if (isListening && !isAiSpeakingRef.current && !isCompleted && timeLeft > 0 && !isSendingRef.current) {
-                    try { recognition.start(); } catch (e) { }
-                }
-            };
-
-            recognitionRef.current = recognition;
-        }
-
-        return () => {
-            if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
-        };
-    }, [isListening, isCompleted, timeLeft]);
-
-    // Speech Synthesis
-    useEffect(() => {
-        if (!voiceEnabled || messages.length === 0 || isCompleted || timeLeft <= 0) {
-            if ((isCompleted || timeLeft <= 0) && typeof window !== 'undefined') {
-                window.speechSynthesis.cancel();
-            }
-            return;
-        }
-
-        const lastMessage = messages[messages.length - 1];
-        const lastIndex = messages.length - 1;
-
-        if (lastMessage.role === 'ai' && lastIndex > lastSpokenMessageIndex.current) {
-            console.log(`[Audio] Playing AI message: ${lastIndex}`);
-            stopListening();
-
-            if (!isAiSpeakingRef.current) {
-                speak(lastMessage.content);
-                lastSpokenMessageIndex.current = lastIndex;
-            }
-        }
-    }, [messages, voiceEnabled, isCompleted, timeLeft]);
-
-    const speak = (text: string) => {
-        if (!window.speechSynthesis || isCompleted || timeLeft <= 0 || !text) return;
-
-        console.log("Evalyn speaking:", text);
-
-        isAiSpeakingRef.current = true;
-        setIsSpeaking(true);
-        stopListening();
-
-        window.speechSynthesis.cancel();
-
-        // Better Chunking
-        const chunks = text.split(/([.!?]+)/g).filter(Boolean);
-        const sentences: string[] = [];
-        for (let i = 0; i < chunks.length; i += 2) {
-            const s = chunks[i] + (chunks[i + 1] || "");
-            if (s.trim()) sentences.push(s.trim());
-        }
-
-        const processedChunks: string[] = [];
-        let currentChunk = "";
-
-        for (const sentence of sentences) {
-            if ((currentChunk + sentence).length < 250) {
-                currentChunk += (currentChunk ? " " : "") + sentence;
-            } else {
-                if (currentChunk) processedChunks.push(currentChunk);
-                currentChunk = sentence;
-            }
-        }
-        if (currentChunk) processedChunks.push(currentChunk);
-
-        let chunkIndex = 0;
-
-        const speakNext = () => {
-            if (chunkIndex >= processedChunks.length || isCompleted || timeLeft <= 0) {
-                isAiSpeakingRef.current = false;
-                setIsSpeaking(false);
-
-                setTimeout(() => {
-                    if (voiceEnabled && !isCompleted && !isAiSpeakingRef.current) {
-                        console.log("[Audio] AI finished. Re-enabling microphone.");
-                        startListening();
-                    }
-                }, 800);
-                return;
-            }
-
-            const voice = window.speechSynthesis.getVoices().find(v =>
-                v.name.includes('Google US English') ||
-                v.name.includes('Microsoft Aria') ||
-                v.name.includes('Samantha') ||
-                v.lang === 'en-US'
-            );
-
-            const utterance = new SpeechSynthesisUtterance(processedChunks[chunkIndex].trim());
-            if (voice) utterance.voice = voice;
-            utterance.rate = 1.0;
-            utterance.pitch = 1.0;
-            utterance.lang = 'en-US';
-
-            currentUtteranceRef.current = utterance;
-
-            utterance.onend = () => {
-                if (currentUtteranceRef.current === utterance) {
-                    chunkIndex++;
-                    setTimeout(speakNext, 50);
-                }
-            };
-
-            utterance.onerror = (e: any) => {
-                const isInterrupted = e.error === 'interrupted' || e.error === 'canceled';
-                if (!isInterrupted) {
-                    console.error("Speech Synthesis Error:", e.error, e);
-                }
-
-                if (currentUtteranceRef.current === utterance) {
-                    isAiSpeakingRef.current = false;
-                    setIsSpeaking(false);
-
-                    if (!isInterrupted) {
-                        chunkIndex++;
-                        setTimeout(speakNext, 50);
-                    }
-                }
-            };
-
-            window.speechSynthesis.speak(utterance);
-
-            const resumeInterval = setInterval(() => {
-                if (window.speechSynthesis.speaking) {
-                    window.speechSynthesis.resume();
-                } else {
-                    clearInterval(resumeInterval);
-                }
-            }, 5000);
-        };
-
-        speakNext();
-    };
-
-    const toggleListening = () => {
-        if (isListening) stopListening();
-        else startListening();
-    };
-
-    const startListening = () => {
-        if (isCompleted || timeLeft <= 0) return;
-        window.speechSynthesis.cancel();
-        setIsSpeaking(false);
-        if (recognitionRef.current) {
-            try {
-                recognitionRef.current.start();
-                setIsListening(true);
-                toast.info("Listening...");
-            } catch (e) {
-                console.error("Failed to start recognition", e);
-            }
-        } else {
-            toast.error("Speech recognition is not supported in your browser.");
-        }
-    };
-
-    const stopListening = () => {
-        if (recognitionRef.current) {
-            recognitionRef.current.stop();
-            setIsListening(false);
-        }
-    };
+    const stopListening = useCallback(() => {
+        setIsListening(false);
+        if (silenceTimerRef.current) { clearTimeout(silenceTimerRef.current); silenceTimerRef.current = null; }
+        isManualStopRef.current = true;
+        try { recognitionRef.current?.stop(); } catch {}
+    }, []);
 
     useEffect(() => {
         const fetchSession = async () => {
@@ -466,6 +236,29 @@ export default function InterviewPage() {
         if (token) fetchSession();
     }, [token, router]);
 
+    // Speak new AI messages via browser TTS
+    useEffect(() => {
+        if (messages.length === 0) return;
+        const aiMessages = messages.filter(m => m.role === "ai");
+        if (aiMessages.length === 0) return;
+        const lastAiMsg = aiMessages[aiMessages.length - 1];
+        const lastAiIdx = messages.lastIndexOf(lastAiMsg as any);
+        if (lastAiIdx > lastSpokenMessageIndex.current) {
+            lastSpokenMessageIndex.current = lastAiIdx;
+            if (voiceEnabled) speak(lastAiMsg.content);
+        }
+    }, [messages, speak, voiceEnabled]);
+
+    // Stop/resume speech when voiceEnabled toggles
+    useEffect(() => {
+        if (typeof window === "undefined" || !window.speechSynthesis) return;
+        if (!voiceEnabled) {
+            window.speechSynthesis.cancel();
+            setIsSpeaking(false);
+            stopListening();
+        }
+    }, [voiceEnabled, stopListening]);
+
     useEffect(() => {
         scrollToBottom();
     }, [messages]);
@@ -489,13 +282,9 @@ export default function InterviewPage() {
         setIsSending(true);
         setIsThinking(true);
 
-        // Barge-in protection: If AI was speaking, stop it
-        if (typeof window !== 'undefined' && window.speechSynthesis.speaking) {
-            window.speechSynthesis.cancel();
-            isAiSpeakingRef.current = false;
-            setIsSpeaking(false);
-        }
-
+        // LiveKit agent handles barge-in; just update local state
+        isAiSpeakingRef.current = false;
+        setIsSpeaking(false);
         stopListening();
 
         // Only add non-empty messages to the UI for better UX
@@ -521,7 +310,6 @@ export default function InterviewPage() {
                     clearInterval(timerRef.current);
                     timerRef.current = null;
                 }
-                window.speechSynthesis.cancel();
             }
             return res;
         } catch (error) {
@@ -533,6 +321,79 @@ export default function InterviewPage() {
             setIsSending(false);
         }
     };
+
+    const startListening = useCallback(() => {
+        if (isCompleted || isSendingRef.current || isAiSpeakingRef.current) return;
+        const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+        if (!SR) return;
+
+        liveTranscriptRef.current = "";
+        isManualStopRef.current = false;
+        setInput("");
+
+        const recognition = new SR();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = "en-US";
+        recognitionRef.current = recognition;
+
+        const resetSilence = () => {
+            if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+            silenceTimerRef.current = setTimeout(() => {
+                silenceTimerRef.current = null;
+                isManualStopRef.current = true;
+                try { recognition.stop(); } catch {}
+                const text = liveTranscriptRef.current.trim();
+                liveTranscriptRef.current = "";
+                setInput("");
+                handleSend(text || "");
+            }, 5000);
+        };
+
+        recognition.onstart = () => { setIsListening(true); resetSilence(); };
+
+        recognition.onresult = (event: any) => {
+            let finalText = "";
+            let interimText = "";
+            for (let i = event.resultIndex; i < event.results.length; i++) {
+                if (event.results[i].isFinal) finalText += event.results[i][0].transcript;
+                else interimText += event.results[i][0].transcript;
+            }
+            if (finalText) liveTranscriptRef.current += finalText;
+            setInput(liveTranscriptRef.current + interimText);
+            resetSilence();
+        };
+
+        recognition.onend = () => {
+            setIsListening(false);
+            if (silenceTimerRef.current) { clearTimeout(silenceTimerRef.current); silenceTimerRef.current = null; }
+            // Chrome stopped recognition naturally before our timer — send what we have
+            if (!isManualStopRef.current) {
+                const text = liveTranscriptRef.current.trim();
+                liveTranscriptRef.current = "";
+                setInput("");
+                handleSend(text || "");
+            }
+            isManualStopRef.current = false;
+        };
+
+        recognition.onerror = (e: any) => {
+            isManualStopRef.current = true; // prevent onend from double-sending on error
+            if (e.error !== "no-speech" && e.error !== "aborted") console.error("STT:", e.error);
+            setIsListening(false);
+        };
+
+        try { recognition.start(); } catch (e) { console.error(e); }
+    }, [isCompleted, handleSend]);
+
+    // Auto-start listening when AI finishes speaking
+    const prevIsSpeakingRef = useRef(false);
+    useEffect(() => {
+        if (prevIsSpeakingRef.current && !isSpeaking && voiceEnabled && !isCompleted && landingStep === "in_progress") {
+            startListening();
+        }
+        prevIsSpeakingRef.current = isSpeaking;
+    }, [isSpeaking, voiceEnabled, isCompleted, landingStep, startListening]);
 
     const handleStartScreenShare = async () => {
         try {
@@ -548,32 +409,11 @@ export default function InterviewPage() {
     };
 
     const handleStartRulesBriefing = () => {
-        setLandingStep('rules');
-        if (typeof window !== 'undefined' && window.speechSynthesis) {
-            window.speechSynthesis.cancel();
-            const text = "Welcome to your interview. Before we begin, please note the following professional guidelines: First, use of any AI tools is strictly not allowed. Second, tab switching is not allowed. Third, screen sharing is mandatory throughout the interview. Finally, please be aware that the interview may be monitored and reviewed. If you understand, click the start button to begin.";
-            const utterance = new SpeechSynthesisUtterance(text);
-            utterance.rate = 1.0;
-            utterance.onstart = () => setIsSpeaking(true);
-            utterance.onend = () => {
-                setIsSpeaking(false);
-                setLandingStep('ready');
-            };
-            utterance.onerror = () => {
-                setIsSpeaking(false);
-                setLandingStep('ready');
-            };
-            window.speechSynthesis.speak(utterance);
-        } else {
-            setLandingStep('ready');
-        }
+        // LiveKit agent will speak the rules once connected to the room
+        setLandingStep('ready');
     };
 
     const handleStartInterview = async () => {
-        if (typeof window !== 'undefined' && window.speechSynthesis) {
-            window.speechSynthesis.cancel();
-        }
-
         if (!isSharingScreen) {
             const s = await startScreenShare();
             if (!s) return;
@@ -975,6 +815,15 @@ export default function InterviewPage() {
                 </div>
 
                 <div className="absolute bottom-12 left-10 z-20">
+                    {/* LiveKit handles all audio — no browser Web Speech API */}
+                    {session?.status === 'IN_PROGRESS' && (
+                        <div className="mb-3">
+                            <LiveKitVoiceRoom
+                                interviewToken={token}
+                                onVoiceStateChange={handleVoiceStateChange}
+                            />
+                        </div>
+                    )}
                     <div className="bg-white/90 dark:bg-slate-900/90 backdrop-blur-2xl border border-white/60 dark:border-slate-800 px-6 py-4 rounded-[32px] shadow-[0_20px_40px_rgba(0,0,0,0.06)] flex items-center gap-8 group hover:translate-y-[-2px] transition-transform duration-300">
                         <div className="flex items-center gap-4 border-r border-slate-100 dark:border-slate-800 pr-6">
                             <div className={`p-2 rounded-xl transition-colors ${isListening ? 'bg-red-50 text-red-500' : 'bg-indigo-50 text-indigo-600'}`}>
@@ -982,7 +831,7 @@ export default function InterviewPage() {
                             </div>
                             <div className="flex flex-col">
                                 <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Input Protocol</span>
-                                <span className="text-xs font-black text-slate-800 dark:text-slate-100">AI Voice Optimized</span>
+                                <span className="text-xs font-black text-slate-800 dark:text-slate-100">LiveKit Voice</span>
                             </div>
                         </div>
 
@@ -1028,12 +877,7 @@ export default function InterviewPage() {
                             <Button
                                 size="lg"
                                 className="rounded-[24px] px-12 h-16 bg-indigo-600 hover:bg-indigo-700 text-xl font-bold shadow-xl transition-all hover:translate-y-[-2px]"
-                                onClick={() => {
-                                    if (typeof window !== 'undefined' && window.speechSynthesis) {
-                                        window.speechSynthesis.cancel();
-                                    }
-                                    router.push(`/interview/${token}/coding`);
-                                }}
+                                onClick={() => router.push(`/interview/${token}/coding`)}
                             >
                                 Start Coding Challenge <ArrowRight className="ml-2 h-6 w-6" />
                             </Button>

@@ -1,9 +1,9 @@
+import asyncio
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
 import os
 import uuid
 import json
-import shutil
 from typing import List, Optional
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,17 +32,18 @@ async def upload_recording(
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    # Create directory if it doesn't exist
     recordings_dir = os.path.join(settings.UPLOAD_DIR, "recordings")
-    os.makedirs(recordings_dir, exist_ok=True)
-
-    # Save file
     file_extension = os.path.splitext(file.filename)[1] if file.filename else ".webm"
     filename = f"recording_{token}{file_extension}"
     file_path = os.path.join(recordings_dir, filename)
+    file_bytes = await file.read()
 
-    with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    def _save():
+        os.makedirs(recordings_dir, exist_ok=True)
+        with open(file_path, "wb") as buf:
+            buf.write(file_bytes)
+
+    await asyncio.to_thread(_save)
 
     # Update database
     # Store relative path for flexibility

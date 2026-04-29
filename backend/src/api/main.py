@@ -26,6 +26,7 @@ from src.api.routes.admin.integrations import (
     indeed as indeed_integration,
 )
 
+from src.api.routes import livekit_route
 from src.api.db.session import engine, get_db
 from src.api.db.base import Base
 from contextlib import asynccontextmanager
@@ -36,9 +37,13 @@ import uvicorn
 async def lifespan(app: FastAPI):
     # Run Alembic migrations on startup (applies any pending migrations to PostgreSQL)
     import subprocess, sys
+    # Resolve the backend root (where alembic.ini lives) relative to this file:
+    # src/api/main.py -> src/api -> src -> backend root
+    backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     result = subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", "head"],
-        capture_output=True, text=True
+        capture_output=True, text=True,
+        cwd=backend_dir,
     )
     if result.returncode != 0:
         print(f"WARNING: Alembic migration failed:\n{result.stderr}")
@@ -114,6 +119,7 @@ app.include_router(indeed_integration.router, prefix=f"{settings.API_V1_PREFIX}/
 app.include_router(candidates.router, prefix=f"{settings.API_V1_PREFIX}/candidates", tags=["candidates"])
 app.include_router(applications.router, prefix=f"{settings.API_V1_PREFIX}/applications", tags=["applications"])
 app.include_router(interviews.router, prefix=f"{settings.API_V1_PREFIX}/interviews", tags=["interviews"])
+app.include_router(livekit_route.router, prefix=f"{settings.API_V1_PREFIX}/interviews", tags=["livekit"])
 
 
 @app.get("/health")

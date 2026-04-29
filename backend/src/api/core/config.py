@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     INDEED_AUTH_URL: str = "https://apis.indeed.com/oauth/v2/authorize"
     INDEED_TOKEN_URL: str = "https://apis.indeed.com/oauth/v2/tokens"
 
+    # LiveKit
+    LIVEKIT_URL: str = os.getenv("LIVEKIT_URL", "wss://test-ssa960eo.livekit.cloud")
+    LIVEKIT_API_KEY: str = os.getenv("LIVEKIT_API_KEY", "")
+    LIVEKIT_API_SECRET: str = os.getenv("LIVEKIT_API_SECRET", "")
+
     # Email Settings
     SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com")
     SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))

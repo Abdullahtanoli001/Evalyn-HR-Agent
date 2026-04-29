@@ -50,10 +50,8 @@ class AuthService:
         except Exception:
             await self.db.rollback()
             raise
-            
-        # Explicitly reload without triggering lazy loads of relationships
-        await self.db.refresh(db_user)
-        return db_user
+
+        return await self.get_user_by_email(db_user.email)
 
     async def authenticate_user(self, email: str, password: str) -> User | None:
         user = await self.get_user_by_email(email)

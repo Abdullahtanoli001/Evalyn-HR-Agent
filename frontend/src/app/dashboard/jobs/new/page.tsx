@@ -83,8 +83,8 @@ const jobBasicSchema = z.object({
     requiredSkills: z.string().min(2, "Required skills are required"),
     qualifications: z.string().min(10, "Qualifications are required"),
     experienceLevel: z.string().min(1, "Experience level is required"),
-    salaryMin: z.coerce.number().optional(),
-    salaryMax: z.coerce.number().optional(),
+    salaryMin: z.coerce.number().default(0),
+    salaryMax: z.coerce.number().default(0),
     salaryCurrency: z.string().min(1, "Currency is required"),
     salaryPeriod: z.string().min(1, "Period is required"),
     salaryRange: z.string().optional(),
@@ -313,8 +313,8 @@ export default function CreateJobPage() {
 
                 // Format Salary for JD
                 let salaryDisplay = "";
-                const sMin = form1.getValues("salaryMin") || draft.suggested_salary_min;
-                const sMax = form1.getValues("salaryMax") || draft.suggested_salary_max;
+                const sMin: number | undefined = form1.getValues("salaryMin") || (Number(draft.suggested_salary_min) || undefined);
+                const sMax: number | undefined = form1.getValues("salaryMax") || (Number(draft.suggested_salary_max) || undefined);
                 const sCurr = form1.getValues("salaryCurrency") || draft.suggested_salary_currency || "USD";
                 const sPeriod = form1.getValues("salaryPeriod") || draft.suggested_salary_period || "yearly";
                 const sRange = form1.getValues("salaryRange");
@@ -1106,8 +1106,8 @@ Apply now and shape the future with us! #Hiring #${title.replace(/\s/g, '')} #Te
 
                                                                 // Format Salary for JD
                                                                 let salaryDisplay = "";
-                                                                const sMin = formData.salaryMin || jobPost.suggested_salary_min;
-                                                                const sMax = formData.salaryMax || jobPost.suggested_salary_max;
+                                                                const sMin: number | undefined = formData.salaryMin || (Number(jobPost.suggested_salary_min) || undefined);
+                                                                const sMax: number | undefined = formData.salaryMax || (Number(jobPost.suggested_salary_max) || undefined);
                                                                 const sCurr = formData.salaryCurrency || jobPost.suggested_salary_currency || "PKR";
                                                                 const sPeriod = formData.salaryPeriod || jobPost.suggested_salary_period || "monthly";
                                                                 const sRange = formData.salaryRange;
@@ -1148,8 +1148,8 @@ ${jobPost.preferred_qualifications?.length > 0 ? `🔹 PREFERRED QUALIFICATIONS\
                                                                     preferred_skills: (jobPost.preferred_qualifications || []).map((s: any) => String(s)),
                                                                     benefits: (jobPost.benefits || []).map((s: any) => String(s)),
                                                                     company_name: formData.department,
-                                                                    salary_min: formData.salaryMin || jobPost.suggested_salary_min,
-                                                                    salary_max: formData.salaryMax || jobPost.suggested_salary_max,
+                                                                    salary_min: formData.salaryMin || (Number(jobPost.suggested_salary_min) || undefined),
+                                                                    salary_max: formData.salaryMax || (Number(jobPost.suggested_salary_max) || undefined),
                                                                     salary_currency: formData.salaryCurrency || jobPost.suggested_salary_currency || "PKR",
                                                                     salary_period: formData.salaryPeriod || jobPost.suggested_salary_period || "monthly",
                                                                     salary_range: formData.salaryRange,

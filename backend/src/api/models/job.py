@@ -32,6 +32,9 @@ class ExperienceLevel(str, enum.Enum):
     ENTRY_LEVEL = "ENTRY_LEVEL"
     ASSOCIATE = "ASSOCIATE"
     MID_SENIOR = "MID_SENIOR"
+    # Legacy value — kept so SQLAlchemy can read old rows without crashing.
+    # Remove after migration a1c3e5f7b9d2 has been run.
+    MID = "MID"
     DIRECTOR = "DIRECTOR"
     EXECUTIVE = "EXECUTIVE"
 

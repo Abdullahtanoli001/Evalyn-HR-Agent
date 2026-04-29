@@ -1,3 +1,5 @@
+import ssl
+
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from src.api.core.config import settings
 
@@ -8,9 +10,12 @@ database_url = settings.DATABASE_URL
 if "?" in database_url:
     database_url = database_url.split("?")[0]
 
-# SSL is required for NeonDB / any hosted PostgreSQL
+# Pass an explicit SSLContext so asyncpg never calls os.getcwd() to locate
+# ~/.postgresql/root.crt — that blocking call breaks LangGraph's ASGI server.
+ssl_context = ssl.create_default_context()
+
 connect_args = {
-    "ssl": "require",
+    "ssl": ssl_context,
     # Longer timeout for Neon cold starts and PgBouncer queuing
     "command_timeout": 60,
     # Disable prepared statement cache for PgBouncer compatibility
